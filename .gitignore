@@ -1,0 +1,19 @@
+*.test
+*.out
+coverage.*
+*.coverprofile
+profile.cov
+.env
+.claude/
+THIRD_PARTY_LICENSES/
+dist/
+go.work
+go.work.sum
+
+# Editors and the OS
+.idea/
+.DS_Store
+
+# go build ./cmd/age-plugin-piv, run from the repository or its own directory
+/age-plugin-piv
+/cmd/age-plugin-piv/age-plugin-piv
