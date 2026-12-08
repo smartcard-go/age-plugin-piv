@@ -78,7 +78,7 @@ func identityOf(t *testing.T, args ...string) (*identity.Identity, string) {
 
 func encrypt(t *testing.T, recipient string) *bytes.Buffer {
 	t.Helper()
-	r, err := tag.ParseRecipient(recipient)
+	r, err := tag.ParseRecipient(recipient) //nolint:staticcheck // a card's key is P-256, never post-quantum
 	if err != nil {
 		t.Fatal(err)
 	}

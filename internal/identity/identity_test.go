@@ -3,6 +3,7 @@ package identity
 import (
 	"bytes"
 	"crypto/ecdh"
+	"crypto/hpke"
 	"crypto/rand"
 	"errors"
 	"strings"
@@ -32,7 +33,8 @@ func newIdentity(t *testing.T, slot piv.Slot) (*Identity, *ecdh.PrivateKey) {
 func TestRoundTrip(t *testing.T) {
 	id, key := newIdentity(t, piv.SlotKeyManagement)
 	r := id.Recipient()
-	if _, err := tag.ParseRecipient(r.String()); err != nil || !strings.HasPrefix(r.String(), "age1tag1") {
+	_, err := tag.ParseRecipient(r.String()) //nolint:staticcheck // a card's key is P-256, never post-quantum
+	if err != nil || !strings.HasPrefix(r.String(), "age1tag1") {
 		t.Fatalf("recipient %s: %v", r, err)
 	}
 	var file bytes.Buffer
@@ -62,6 +64,47 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
+// age 1.4 writes p256tagv2 stanzas; a p256tag stanza of age 1.3's, whose
+// tag and HPKE label differ, decrypts as well.
+func TestStanzaVersions(t *testing.T) {
+	id, key := newIdentity(t, piv.SlotKeyManagement)
+	stanzas, err := id.Recipient().Wrap(make([]byte, 16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stanzas) != 1 || stanzas[0].Type != "p256tagv2" {
+		t.Fatalf("age writes %+v", stanzas)
+	}
+
+	fileKey := []byte("sixteen byte key")
+	pk, err := hpke.NewDHKEMPublicKey(id.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, sender, err := hpke.NewSender(pk, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), []byte("age-encryption.org/p256tag"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := sender.Seal(nil, fileKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tg, err := id.Recipient().Tag(enc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := &age.Stanza{Type: "p256tag", Args: []string{b64.EncodeToString(tg[:tagSize]), b64.EncodeToString(enc)}, Body: sealed}
+	got, err := id.Unwrapper(key.ECDH).Unwrap([]*age.Stanza{legacy})
+	if err != nil || string(got) != string(fileKey) {
+		t.Errorf("a p256tag stanza: %q, %v", got, err)
+	}
+	// Its tag is no p256tagv2 stanza's.
+	legacy.Type = "p256tagv2"
+	if _, err := id.Unwrapper(key.ECDH).Unwrap([]*age.Stanza{legacy}); !errors.Is(err, age.ErrIncorrectIdentity) {
+		t.Errorf("a p256tag stanza called p256tagv2: %v", err)
+	}
+}
+
 // A stanza of another recipient's is passed over by its tag: the card is
 // never asked.
 func TestAnotherRecipient(t *testing.T) {
@@ -71,7 +114,7 @@ func TestAnotherRecipient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := age.GenerateX25519Identity()
+	x, err := age.GenerateHybridIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

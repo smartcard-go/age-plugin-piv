@@ -25,7 +25,10 @@ age -e -i identity.txt -o secret.age secret  # to yourself, through the plugin
   `age1tag1…`: age 1.3 and later encrypts to it by itself, so whoever
   encrypts needs neither the plugin nor the card. The file key is sealed
   with HPKE, and a 4-byte tag of the recipient tells the plugin which
-  stanzas are the card's without it.
+  stanzas are the card's without it. The plugin reads age 1.4's
+  `p256tagv2` stanzas and age 1.3's `p256tag`. A PIV card has no ML-KEM,
+  so its recipient cannot be post-quantum: age warns that a file encrypted
+  to it alone could be decrypted by a future quantum computer.
 - **Identities.** An identity names a key, by its slot and its public key,
   not a card: any card in any reader that holds the key decrypts with it.
   It is no secret, as the key never leaves the card.

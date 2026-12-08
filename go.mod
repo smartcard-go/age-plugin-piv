@@ -3,7 +3,7 @@ module github.com/smartcard-go/age-plugin-piv
 go 1.27
 
 require (
-	filippo.io/age v1.3.2
+	filippo.io/age v1.4.0
 	github.com/smartcard-go/iso7816 v0.0.3
 	github.com/smartcard-go/pcsc v0.0.2
 	github.com/smartcard-go/piv v0.0.6

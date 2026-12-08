@@ -3,11 +3,17 @@
 // of what is encrypted to it, with the key agreement done on the card.
 //
 // The recipient is age's own tagged P-256 recipient, age1tag1…, which age 1.3
-// and later encrypts to without the plugin. Its stanza, p256tag, seals the file
-// key with HPKE, DHKEM(P-256, HKDF-SHA256) with HKDF-SHA256 and
-// ChaCha20-Poly1305, and carries a 4-byte tag of the recipient and the
-// encapsulated key, which tells the stanzas that are the key's from the rest
-// without the card.
+// and later encrypts to without the plugin. Its stanza seals the file key with
+// HPKE, DHKEM(P-256, HKDF-SHA256) with HKDF-SHA256 and ChaCha20-Poly1305, and
+// carries a 4-byte tag of the recipient and the encapsulated key, which tells
+// the stanzas that are the key's from the rest without the card. age 1.4
+// writes p256tagv2 stanzas, whose tag hashes all of the recipient; age 1.3
+// wrote p256tag, whose tag let files to the same recipient be linked. Both
+// are read.
+//
+// A PIV card has no ML-KEM, so its recipient cannot be age's post-quantum
+// hybrid, age1tagpq1…, and age warns that a file encrypted to it alone could
+// be decrypted by a future quantum computer.
 package identity
 
 import (
@@ -34,8 +40,6 @@ const Name = "piv"
 const version = 1
 
 const (
-	stanzaType = "p256tag"
-	label      = "age-encryption.org/p256tag" // HPKE's info
 	tagSize    = 4
 	encSize    = 1 + 32 + 32     // an uncompressed P-256 point
 	sealedSize = 16 + 16         // the file key, and the AEAD's tag
@@ -65,7 +69,8 @@ func New(slot piv.Slot, public *ecdh.PublicKey) (*Identity, error) {
 		return nil, errors.New("age needs a P-256 key")
 	}
 	b := public.Bytes() // 04 || X || Y
-	r, err := tag.NewClassicRecipient(append([]byte{0x02 | b[len(b)-1]&1}, b[1:1+32]...))
+	// Deprecated for not being post-quantum, which a PIV card's key cannot be.
+	r, err := tag.NewClassicRecipient(append([]byte{0x02 | b[len(b)-1]&1}, b[1:1+32]...)) //nolint:staticcheck // as above
 	if err != nil {
 		return nil, err
 	}
@@ -128,35 +133,43 @@ type unwrapper struct {
 // only the one spelling of a value is read.
 var b64 = base64.RawStdEncoding.Strict()
 
-// Unwrap is the file key, from the first p256tag stanza that is the key's.
+// Unwrap is the file key, from the first p256tagv2 or p256tag stanza that is
+// the key's.
 func (u unwrapper) Unwrap(stanzas []*age.Stanza) ([]byte, error) {
 	for _, s := range stanzas {
-		if s.Type != stanzaType {
+		var tagOf func(enc []byte) ([]byte, error)
+		switch s.Type {
+		case "p256tagv2":
+			tagOf = u.id.recipient.TagV2
+		case "p256tag":
+			tagOf = u.id.recipient.Tag
+		default:
 			continue
 		}
-		if fileKey, err := u.unwrap(s); !errors.Is(err, age.ErrIncorrectIdentity) {
+		if fileKey, err := u.unwrap(s, tagOf); !errors.Is(err, age.ErrIncorrectIdentity) {
 			return fileKey, err
 		}
 	}
 	return nil, age.ErrIncorrectIdentity
 }
 
-func (u unwrapper) unwrap(s *age.Stanza) ([]byte, error) {
+// unwrap opens s, whose tag tagOf computes.
+func (u unwrapper) unwrap(s *age.Stanza, tagOf func(enc []byte) ([]byte, error)) ([]byte, error) {
 	if len(s.Args) != 2 {
-		return nil, errors.New("a p256tag stanza without two arguments")
+		return nil, fmt.Errorf("a %s stanza without two arguments", s.Type)
 	}
 	t, err := b64.DecodeString(s.Args[0])
 	if err != nil || len(t) != tagSize {
-		return nil, errors.New("a p256tag stanza's tag is malformed")
+		return nil, fmt.Errorf("a %s stanza's tag is malformed", s.Type)
 	}
 	enc, err := b64.DecodeString(s.Args[1])
 	if err != nil || len(enc) != encSize {
-		return nil, errors.New("a p256tag stanza's encapsulated key is malformed")
+		return nil, fmt.Errorf("a %s stanza's encapsulated key is malformed", s.Type)
 	}
 	if len(s.Body) != sealedSize {
-		return nil, errors.New("a p256tag stanza's file key is malformed")
+		return nil, fmt.Errorf("a %s stanza's file key is malformed", s.Type)
 	}
-	want, err := u.id.recipient.Tag(enc)
+	want, err := tagOf(enc)
 	if err != nil {
 		return nil, err
 	}
@@ -165,14 +178,15 @@ func (u unwrapper) unwrap(s *age.Stanza) ([]byte, error) {
 	}
 	// A point off the curve is the stanza's fault, not the card's.
 	if _, err := ecdh.P256().NewPublicKey(enc); err != nil {
-		return nil, fmt.Errorf("a p256tag stanza's encapsulated key: %w", err)
+		return nil, fmt.Errorf("a %s stanza's encapsulated key: %w", s.Type, err)
 	}
 	k := &cardKey{public: u.id.public, agree: u.agree}
 	kem, err := hpke.NewDHKEMPrivateKey(k)
 	if err != nil {
 		return nil, err
 	}
-	r, err := hpke.NewRecipient(enc, kem, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), []byte(label))
+	// HPKE's info is the stanza's label: age-encryption.org/p256tagv2, say.
+	r, err := hpke.NewRecipient(enc, kem, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), []byte("age-encryption.org/"+s.Type))
 	if k.err != nil {
 		return nil, k.err // the card's, as it said it
 	}
