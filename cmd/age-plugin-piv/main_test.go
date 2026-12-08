@@ -6,22 +6,31 @@ import (
 	"testing"
 )
 
-func TestVersion(t *testing.T) {
+// agePluginPIV runs the command, and is what it wrote and its exit code.
+func agePluginPIV(t *testing.T, args ...string) (string, int) {
+	t.Helper()
 	var out bytes.Buffer
-	if code := run([]string{"age-plugin-piv", "--version"}, &out, &out); code != 0 {
-		t.Fatalf("--version exits %d: %s", code, out.String())
-	}
-	if !strings.HasPrefix(out.String(), "age-plugin-piv version ") {
-		t.Errorf("--version writes %q", out.String())
+	code := run(append([]string{"age-plugin-piv"}, args...), strings.NewReader(""), &out, &out)
+	return out.String(), code
+}
+
+func TestVersion(t *testing.T) {
+	out, code := agePluginPIV(t, "--version")
+	if code != 0 || !strings.HasPrefix(out, "age-plugin-piv version ") {
+		t.Errorf("--version exits %d: %q", code, out)
 	}
 }
 
 func TestHelp(t *testing.T) {
-	var out bytes.Buffer
-	if code := run([]string{"age-plugin-piv"}, &out, &out); code != 0 {
-		t.Fatalf("exits %d: %s", code, out.String())
+	out, code := agePluginPIV(t)
+	if code != 0 || !strings.Contains(out, "decrypt them on the card") {
+		t.Errorf("exits %d: %q", code, out)
 	}
-	if !strings.Contains(out.String(), "decrypt them on the card") {
-		t.Errorf("help says %q", out.String())
+}
+
+func TestUnknownStateMachine(t *testing.T) {
+	out, code := agePluginPIV(t, "--age-plugin=identity-v9")
+	if code == 0 || !strings.Contains(out, "identity-v9") {
+		t.Errorf("exits %d: %q", code, out)
 	}
 }

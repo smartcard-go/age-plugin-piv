@@ -5,7 +5,34 @@ file is encrypted to a card's Key Management Key (slot 9D), and decrypted on
 the card, which never gives the key up. It runs on Linux, macOS and Windows,
 through the PC/SC service.
 
-It is being built: the command does nothing yet.
+## Use
+
+```
+age-plugin-piv list                          # the keys age can use, on the cards in the readers
+age-plugin-piv recipient > recipient.txt     # age1tag1…, of the key in 9D; --slot, --reader
+age-plugin-piv identity > identity.txt       # AGE-PLUGIN-PIV-1…, the same key's
+age -R recipient.txt -o secret.age secret    # no plugin, no card
+age -d -i identity.txt secret.age            # on the card, with its PIN
+age -e -i identity.txt -o secret.age secret  # to yourself, through the plugin
+```
+
+- **Keys.** age uses a key management key: slot 9D, or a retired one, 82 to
+  95, as PIV gives key establishment to those alone. It must be P-256, and
+  its certificate in the slot, which is where its public key is read from:
+  SP 800-73-5 has no command that reads one. A card piv-pki enrolls has one
+  in 9D; on another, `piv key generate 9d --selfsign "CN=…"` makes one.
+- **Recipients.** The recipient is age's own tagged P-256 recipient,
+  `age1tag1…`: age 1.3 and later encrypts to it by itself, so whoever
+  encrypts needs neither the plugin nor the card. The file key is sealed
+  with HPKE, and a 4-byte tag of the recipient tells the plugin which
+  stanzas are the card's without it.
+- **Identities.** An identity names a key, by its slot and its public key,
+  not a card: any card in any reader that holds the key decrypts with it.
+  It is no secret, as the key never leaves the card.
+- **The PIN.** The card is asked first without one; where it wants one,
+  age asks for it, and the card is reset after, so that the PIN is not left
+  verified. Where no card holds the key, age asks for it to be inserted, or
+  skipped, to try its other identities.
 
 ## Install
 
@@ -29,7 +56,9 @@ age finds the plugin by its name on the `PATH`.
 
 | Package | What it is |
 |---|---|
-| `cmd/age-plugin-piv` | the command, and the plugin age runs |
+| `cmd/age-plugin-piv` | the command, and the plugin age runs, through age's plugin SDK |
+| `internal/identity` | the identity, its recipient, and the decryption of p256tag stanzas |
+| `internal/card` | the keys on the cards in the readers, and the key agreement on the card |
 
 ## Development
 

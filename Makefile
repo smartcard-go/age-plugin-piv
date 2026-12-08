@@ -20,7 +20,10 @@ cover:
 vuln:
 	govulncheck ./...
 
-LICENSES_ALLOWED := Apache-2.0,BSD-2-Clause,BSD-3-Clause,ISC,MIT
+# LicenseRef-uthash is what go-licenses calls the one-clause BSD license of
+# fiat-crypto's code in filippo.io/nistec/internal/fiat, which age's tagged
+# recipients use: the two texts are all but the same.
+LICENSES_ALLOWED := Apache-2.0,BSD-2-Clause,BSD-3-Clause,ISC,MIT,LicenseRef-uthash
 
 # The organization's own modules are not third parties: their license is
 # LICENSE.
@@ -36,15 +39,22 @@ licenses:
 # The license texts that go with the released binaries: MIT and Apache-2.0 both
 # ask for them to be shipped alongside. Each OS links a different set, Windows
 # golang.org/x/sys among them, so every OS's are gathered into one tree.
+# go-licenses will not save a license it does not know, as fiat-crypto's is to
+# it: its text, in the package's README, is copied in by hand.
+FIAT := filippo.io/nistec/internal/fiat
+
 notices:
 	@tool=$$(go tool -modfile=tools/go.mod -n go-licenses); tmp=$$(mktemp -d); \
 	rm -rf $(CURDIR)/THIRD_PARTY_LICENSES; \
 	for os in $(OSES); do \
-		GOOS=$$os GOARCH=amd64 $$tool save ./cmd/age-plugin-piv --ignore $(OWN) --save_path=$$tmp/$$os --force || exit 1; \
+		GOOS=$$os GOARCH=amd64 $$tool save ./cmd/age-plugin-piv --ignore $(OWN) --ignore $(FIAT) --save_path=$$tmp/$$os --force || exit 1; \
 		chmod -R u+w $$tmp/$$os; \
 		mkdir -p $(CURDIR)/THIRD_PARTY_LICENSES && cp -R $$tmp/$$os/. $(CURDIR)/THIRD_PARTY_LICENSES/ || exit 1; \
 	done; \
-	rm -rf $$tmp
+	rm -rf $$tmp; \
+	mkdir -p $(CURDIR)/THIRD_PARTY_LICENSES/$(FIAT) && \
+	cp "$$(go list -f '{{.Dir}}' $(FIAT))/README" $(CURDIR)/THIRD_PARTY_LICENSES/$(FIAT)/README && \
+	chmod u+w $(CURDIR)/THIRD_PARTY_LICENSES/$(FIAT)/README
 
 lint:
 	golangci-lint run ./...
