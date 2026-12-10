@@ -123,7 +123,7 @@ func agreeIn(ctx context.Context, r pcsc.Reader, slot piv.Slot, public, peer *ec
 	if err != nil {
 		return nil, err
 	}
-	conn, err := connectForAgree(ctx, r, pcsc.WithCloseDisposition(pcsc.Reset))
+	conn, err := connectForAgree(ctx, r, pcsc.WithEndDisposition(pcsc.Reset), pcsc.WithCloseDisposition(pcsc.Reset))
 	if err != nil {
 		return nil, err
 	}

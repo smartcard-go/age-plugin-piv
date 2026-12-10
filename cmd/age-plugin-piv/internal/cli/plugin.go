@@ -65,7 +65,7 @@ type ui interface {
 // its other identities.
 func onCard(ctx context.Context, u ui, id *identity.Identity) identity.Agree {
 	pin := func(r pcsc.Reader, ref piv.Reference) ([]byte, error) {
-		pin, err := u.RequestValue(fmt.Sprintf("The %v of the card in %s:", ref, r), true)
+		pin, err := u.RequestValue(fmt.Sprintf("The %v of the card in %s:", ref, sanitizeLine(string(r))), true)
 		return []byte(pin), err
 	}
 	return func(peer *ecdh.PublicKey) ([]byte, error) {
