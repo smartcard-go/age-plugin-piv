@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -18,7 +18,6 @@ import (
 	"github.com/smartcard-go/age-plugin-piv/internal/identity"
 )
 
-// newCard is a PIV card with a P-256 key and its certificate in slot.
 func newCard(slot piv.Slot) *pivtest.Card {
 	c := pivtest.NewCard()
 	c.GenerateKey(slot, piv.ECCP256)
@@ -29,7 +28,6 @@ func insert(svc *pcsctest.Service, reader pcsc.Reader, c *pivtest.Card) {
 	svc.AddReader(reader, &pcsctest.Card{ATR: "\x3B\xFD", Respond: c.Respond})
 }
 
-// fakeUI answers for the person: the PIN, and whether to try again.
 type fakeUI struct {
 	pin      string
 	confirm  func() bool
@@ -47,8 +45,6 @@ func (u *fakeUI) Confirm(prompt, _, _ string) (bool, error) {
 	return u.confirm(), nil
 }
 
-// identityOf is the identity the identity command writes, and the
-// recipient its comment names.
 func identityOf(t *testing.T, args ...string) (*identity.Identity, string) {
 	t.Helper()
 	out, code := agePluginPIV(t, append([]string{"identity"}, args...)...)
@@ -85,7 +81,6 @@ func encrypt(t *testing.T, recipient string) *bytes.Buffer {
 	return encryptTo(t, r)
 }
 
-// encryptTo is "a secret", encrypted to r.
 func encryptTo(t *testing.T, r age.Recipient) *bytes.Buffer {
 	t.Helper()
 	var file bytes.Buffer
@@ -110,8 +105,6 @@ func decrypt(t *testing.T, file io.Reader, id age.Identity) (string, error) {
 	return string(b), err
 }
 
-// A file age encrypts to the recipient the command writes, with no plugin,
-// decrypts on the card with the identity it writes.
 func TestDecrypt(t *testing.T) {
 	svc := pcsctest.Use(t)
 	insert(svc, "Reader 0", newCard(piv.SlotKeyManagement))
@@ -135,8 +128,6 @@ func TestDecrypt(t *testing.T) {
 	}
 }
 
-// Where no card holds the key, the person is asked to insert it: and once
-// they have, it decrypts; where they skip it, age tries its other identities.
 func TestInsertCard(t *testing.T) {
 	svc := pcsctest.Use(t)
 	c := newCard(piv.SlotKeyManagement)

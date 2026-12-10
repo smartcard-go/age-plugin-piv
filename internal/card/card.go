@@ -37,7 +37,7 @@ type Key struct {
 // hold reader, or in every reader where it is empty. A reader without a card,
 // or with a card without a PIV application, has none.
 func Keys(ctx context.Context, reader string) ([]Key, error) {
-	rs, err := readers(reader)
+	rs, err := readers(ctx, reader)
 	if err != nil {
 		return nil, err
 	}
@@ -56,21 +56,22 @@ func keysIn(ctx context.Context, r pcsc.Reader) ([]Key, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	s, err := open(ctx, r)
+	conn, err := r.Connect(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return nil, nil
 	}
-	defer s.close()
-	keys, err := s.do(ctx, func(card *piv.Card) ([]Key, error) {
+	defer func() { _ = conn.Close() }()
+
+	keys, err := piv.Do(ctx, conn, func(c *piv.Card) ([]Key, error) {
 		var keys []Key
 		for slot := range piv.KeyEstablishmentSlots() {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if pub, cert, err := certified(ctx, card, slot); err == nil {
+			if pub, cert, err := certified(ctx, c, slot); err == nil {
 				keys = append(keys, Key{Reader: r, Slot: slot, Public: pub, Certificate: cert})
 			}
 		}
@@ -89,10 +90,11 @@ type PIN func(reader pcsc.Reader, ref piv.Reference) ([]byte, error)
 // public, on whichever card in the readers holds it: [ErrNotFound] where none
 // does. The card is asked first without a PIN, as a key whose PIN is verified
 // already, or that needs none, wants none; where it wants one, pin is asked
-// for it between two transactions, so that none is held while a person types.
-// A PIN verified here is not left verified: the card is reset after.
+// for it with no connection or transaction held, so the card is never locked
+// while a person types. A PIN verified here is not left verified: the card is
+// reset after.
 func Agree(ctx context.Context, slot piv.Slot, public, peer *ecdh.PublicKey, pin PIN) ([]byte, error) {
-	rs, err := readers("")
+	rs, err := readers(ctx, "")
 	if err != nil {
 		return nil, err
 	}
@@ -112,30 +114,7 @@ func agreeIn(ctx context.Context, r pcsc.Reader, slot piv.Slot, public, peer *ec
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	s, err := open(ctx, r)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if errors.Is(err, pcsc.ErrNoService) {
-			return nil, err
-		}
-		return nil, ErrNotFound
-	}
-	defer s.close()
-	var ref piv.Reference
-	z, err := s.do(ctx, func(card *piv.Card) ([]byte, error) {
-		key, err := find(ctx, card, slot, public)
-		if err != nil {
-			return nil, err
-		}
-		z, err := key.ECDH(ctx, peer)
-		if errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
-			ref, err = card.PrimaryPIN(ctx)
-			return nil, cmp.Or(err, errPIN)
-		}
-		return z, err
-	})
+	z, ref, err := tryAgree(ctx, r, slot, public, peer)
 	if !errors.Is(err, errPIN) {
 		return z, err
 	}
@@ -144,61 +123,96 @@ func agreeIn(ctx context.Context, r pcsc.Reader, slot piv.Slot, public, peer *ec
 	if err != nil {
 		return nil, err
 	}
-	return s.do(ctx, func(card *piv.Card) ([]byte, error) {
-		key, err := find(ctx, card, slot, public)
+	conn, err := connectForAgree(ctx, r, pcsc.WithCloseDisposition(pcsc.Reset))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = conn.Close() }()
+
+	return doPIV(ctx, conn, func(c *piv.Card) ([]byte, error) {
+		key, err := find(ctx, c, slot, public)
 		if err != nil {
 			return nil, err
 		}
-		if err := card.Verify(ctx, ref, value); err != nil {
+		if err := c.VerifyPIN(ctx, ref, value); err != nil {
 			return nil, err
 		}
 		return key.ECDH(ctx, peer)
-	}, pcsc.EndWith(pcsc.Reset))
+	})
 }
 
-// session is a connection to the card in a reader.
-type session struct{ conn *pcsc.Conn }
+func tryAgree(ctx context.Context, r pcsc.Reader, slot piv.Slot, public, peer *ecdh.PublicKey) ([]byte, piv.Reference, error) {
+	conn, err := connectForAgree(ctx, r)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = conn.Close() }()
 
-func open(ctx context.Context, r pcsc.Reader) (session, error) {
-	conn, err := r.Connect(ctx)
-	return session{conn}, err
-}
-
-func (s session) close() { _ = s.conn.Close() }
-
-// do runs work on the card's PIV application, selected in a transaction of
-// its own: [ErrNotFound] where the card has none.
-func (s session) do[T any](ctx context.Context, work func(*piv.Card) (T, error), opts ...pcsc.TxOption) (T, error) {
-	return s.conn.Do(ctx, func(tx *pcsc.Tx) (T, error) {
-		card, err := piv.Select(ctx, tx)
+	var ref piv.Reference
+	z, err := doPIV(ctx, conn, func(c *piv.Card) ([]byte, error) {
+		key, err := find(ctx, c, slot, public)
 		if err != nil {
-			var zero T
-			if ctx.Err() != nil {
-				return zero, err
-			}
-			return zero, fmt.Errorf("%w: %s has no PIV application: %w", ErrNotFound, s.conn.Reader(), err)
+			return nil, err
 		}
-		return work(card)
-	}, opts...)
+		z, err := key.ECDH(ctx, peer)
+		if errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
+			ref, err = c.PrimaryPIN(ctx)
+			return nil, cmp.Or(err, errPIN)
+		}
+		return z, err
+	})
+	return z, ref, err
+}
+
+func connectForAgree(ctx context.Context, r pcsc.Reader, opts ...pcsc.Option) (*pcsc.Conn, error) {
+	conn, err := r.Connect(ctx, opts...)
+	if err == nil {
+		return conn, nil
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if errors.Is(err, pcsc.ErrNoService) {
+		return nil, err
+	}
+	return nil, ErrNotFound
+}
+
+// doPIV runs work on conn via piv.Do, classifying missing PIV applets as
+// ErrNotFound while preserving context cancellation.
+func doPIV[T any](ctx context.Context, conn *pcsc.Conn, work func(*piv.Card) (T, error)) (T, error) {
+	ran := false
+	v, err := piv.Do(ctx, conn, func(c *piv.Card) (T, error) {
+		ran = true
+		return work(c)
+	})
+	if err != nil && !ran {
+		var zero T
+		if ctx.Err() != nil {
+			return zero, err
+		}
+		return zero, fmt.Errorf("%w: %s has no PIV application: %w", ErrNotFound, conn.Reader(), err)
+	}
+	return v, err
 }
 
 // find is the key in slot, where its public key is public: [ErrNotFound]
 // where the card holds another.
-func find(ctx context.Context, card *piv.Card, slot piv.Slot, public *ecdh.PublicKey) (*piv.Key, error) {
-	pub, cert, err := certified(ctx, card, slot)
+func find(ctx context.Context, c *piv.Card, slot piv.Slot, public *ecdh.PublicKey) (*piv.Key, error) {
+	pub, cert, err := certified(ctx, c, slot)
 	if err != nil {
 		return nil, err
 	}
 	if !pub.Equal(public) {
 		return nil, ErrNotFound
 	}
-	return card.KeyFor(slot, cert.PublicKey)
+	return c.KeyFor(slot, cert.PublicKey)
 }
 
 // certified is the P-256 key in slot, as its certificate has it, and the
 // certificate: [ErrNotFound] where the slot has none, or another kind of key.
-func certified(ctx context.Context, card *piv.Card, slot piv.Slot) (*ecdh.PublicKey, *x509.Certificate, error) {
-	cert, err := card.Certificate(ctx, slot)
+func certified(ctx context.Context, c *piv.Card, slot piv.Slot) (*ecdh.PublicKey, *x509.Certificate, error) {
+	cert, err := c.Certificate(ctx, slot)
 	if errors.Is(err, iso7816.ErrFileNotFound) {
 		return nil, nil, ErrNotFound
 	}
@@ -218,8 +232,8 @@ func certified(ctx context.Context, card *piv.Card, slot piv.Slot) (*ecdh.Public
 
 // readers are the readers whose names hold name: none, not an error, where no
 // reader is attached.
-func readers(name string) ([]pcsc.Reader, error) {
-	all, err := pcsc.Readers()
+func readers(ctx context.Context, name string) ([]pcsc.Reader, error) {
+	all, err := pcsc.ReadersContext(ctx)
 	if errors.Is(err, pcsc.ErrNoReadersAvailable) {
 		return nil, nil
 	}

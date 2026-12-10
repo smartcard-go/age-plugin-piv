@@ -109,7 +109,7 @@ func TestAgreeRefused(t *testing.T) {
 	_, err := Agree(t.Context(), piv.SlotKeyManagement, key.PublicKey(), key.PublicKey(), func(pcsc.Reader, piv.Reference) ([]byte, error) {
 		return []byte("000000"), nil
 	})
-	if status, ok := piv.RefusalOf(err); !ok || status.Retries != 2 {
+	if status, ok := piv.VerificationStatusOf(err); !ok || status.Retries != 2 {
 		t.Errorf("a wrong PIN: %v", err)
 	}
 	cancel := errors.New("cancelled")

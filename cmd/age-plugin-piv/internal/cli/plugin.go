@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -49,7 +49,7 @@ func runPlugin(ctx context.Context, stateMachine string, stdin io.Reader, stdout
 		return fmt.Errorf("age speaks a plugin protocol this plugin does not: %q", stateMachine)
 	}
 	if code != 0 {
-		return exitStatusError(code)
+		return ExitStatusError(code)
 	}
 	return nil
 }
@@ -88,7 +88,7 @@ func onCard(ctx context.Context, u ui, id *identity.Identity) identity.Agree {
 // refusal says what a refused PIN means: how many tries are left, or that it
 // is blocked.
 func refusal(err error) error {
-	status, ok := piv.RefusalOf(err)
+	status, ok := piv.VerificationStatusOf(err)
 	switch {
 	case !ok:
 		return err
