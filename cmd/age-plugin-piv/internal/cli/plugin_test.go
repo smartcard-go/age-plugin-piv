@@ -106,6 +106,7 @@ func decrypt(t *testing.T, file io.Reader, id age.Identity) (string, error) {
 }
 
 func TestDecrypt(t *testing.T) {
+	isolateEnv(t)
 	svc := pcsctest.Use(t)
 	insert(svc, "Reader 0", newCard(piv.SlotKeyManagement))
 
@@ -129,6 +130,7 @@ func TestDecrypt(t *testing.T) {
 }
 
 func TestInsertCard(t *testing.T) {
+	isolateEnv(t)
 	svc := pcsctest.Use(t)
 	c := newCard(piv.SlotKeyManagement)
 	insert(svc, "Reader 0", c)
@@ -155,6 +157,7 @@ func TestInsertCard(t *testing.T) {
 }
 
 func TestPINRefused(t *testing.T) {
+	isolateEnv(t)
 	svc := pcsctest.Use(t)
 	insert(svc, "Reader 0", newCard(piv.SlotKeyManagement))
 	id, recipient := identityOf(t)
@@ -165,6 +168,7 @@ func TestPINRefused(t *testing.T) {
 }
 
 func TestList(t *testing.T) {
+	isolateEnv(t)
 	svc := pcsctest.Use(t)
 	retired, _ := piv.RetiredSlot(4)
 	insert(svc, "Reader 0", newCard(piv.SlotKeyManagement))
@@ -180,6 +184,7 @@ func TestList(t *testing.T) {
 }
 
 func TestPick(t *testing.T) {
+	isolateEnv(t)
 	svc := pcsctest.Use(t)
 	for name, args := range map[string][]string{
 		"no card":          {"recipient"},

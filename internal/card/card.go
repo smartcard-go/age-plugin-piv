@@ -15,9 +15,11 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
-	"github.com/smartcard-go/iso7816"
+	"github.com/smartcard-go/clikit/clierr"
+	"github.com/smartcard-go/clikit/cobrax"
 	"github.com/smartcard-go/pcsc"
 	"github.com/smartcard-go/piv"
 )
@@ -33,11 +35,12 @@ type Key struct {
 	Certificate *x509.Certificate
 }
 
-// Keys lists the keys age can use on the cards in the readers whose names
-// hold reader, or in every reader where it is empty. A reader without a card,
-// or with a card without a PIV application, has none.
+// Keys lists the keys age can use on the cards in the readers matching reader
+// (by exact name, 0-based numeric index, or case-insensitive substring), or in
+// every reader when reader is empty. A reader without a card, or with a card
+// without a PIV application, has none.
 func Keys(ctx context.Context, reader string) ([]Key, error) {
-	rs, err := readers(ctx, reader)
+	rs, err := readers(ctx, reader, true)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +97,16 @@ type PIN func(reader pcsc.Reader, ref piv.Reference) ([]byte, error)
 // while a person types. A PIN verified here is not left verified: the card is
 // reset after.
 func Agree(ctx context.Context, slot piv.Slot, public, peer *ecdh.PublicKey, pin PIN) ([]byte, error) {
-	rs, err := readers(ctx, "")
+	return AgreeIn(ctx, "", slot, public, peer, pin)
+}
+
+// AgreeIn behaves like [Agree], but when reader is non-empty it only connects
+// to readers matching reader (by exact name, 0-based numeric index, or
+// case-insensitive substring) and ignores all other readers. When no matching
+// reader is currently attached, AgreeIn returns [ErrNotFound] so the caller
+// can prompt to insert the card.
+func AgreeIn(ctx context.Context, reader string, slot piv.Slot, public, peer *ecdh.PublicKey, pin PIN) ([]byte, error) {
+	rs, err := readers(ctx, reader, false)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +167,7 @@ func tryAgree(ctx context.Context, r pcsc.Reader, slot piv.Slot, public, peer *e
 			return nil, err
 		}
 		z, err := key.ECDH(ctx, peer)
-		if errors.Is(err, iso7816.ErrSecurityNotSatisfied) {
+		if errors.Is(err, piv.ErrSecurityNotSatisfied) {
 			ref, err = c.PrimaryPIN(ctx)
 			return nil, cmp.Or(err, errPIN)
 		}
@@ -213,7 +225,7 @@ func find(ctx context.Context, c *piv.Card, slot piv.Slot, public *ecdh.PublicKe
 // certificate: [ErrNotFound] where the slot has none, or another kind of key.
 func certified(ctx context.Context, c *piv.Card, slot piv.Slot) (*ecdh.PublicKey, *x509.Certificate, error) {
 	cert, err := c.Certificate(ctx, slot)
-	if errors.Is(err, iso7816.ErrFileNotFound) {
+	if errors.Is(err, piv.ErrNotFound) {
 		return nil, nil, ErrNotFound
 	}
 	if err != nil {
@@ -230,21 +242,46 @@ func certified(ctx context.Context, c *piv.Card, slot piv.Slot) (*ecdh.PublicKey
 	return k, cert, nil
 }
 
-// readers are the readers whose names hold name: none, not an error, where no
-// reader is attached.
-func readers(ctx context.Context, name string) ([]pcsc.Reader, error) {
+// readers returns the readers matching selector (exact name, 0-based numeric
+// index, or case-insensitive substring), or every attached reader when selector
+// is empty. When strict is true and selector is non-empty, having no attached
+// readers returns [clierr.ErrNoCard] and matching zero readers returns a
+// [clierr.UsageError].
+func readers(ctx context.Context, selector string, strict bool) ([]pcsc.Reader, error) {
+	selector = strings.TrimSpace(selector)
 	all, err := pcsc.ReadersContext(ctx)
 	if errors.Is(err, pcsc.ErrNoReadersAvailable) {
-		return nil, nil
+		all = nil
+		err = nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	var rs []pcsc.Reader
+	if selector == "" {
+		return all, nil
+	}
+	if len(all) == 0 {
+		if strict {
+			return nil, clierr.Explain("no smartcard readers attached", clierr.ErrNoCard)
+		}
+		return nil, nil
+	}
 	for _, r := range all {
-		if strings.Contains(string(r), name) {
+		if string(r) == selector {
+			return []pcsc.Reader{r}, nil
+		}
+	}
+	var rs []pcsc.Reader
+	for i, r := range all {
+		if cobrax.MatchReader(string(r), selector, i) {
 			rs = append(rs, r)
 		}
+	}
+	if len(rs) == 0 && strict {
+		if i, err := strconv.Atoi(selector); err == nil {
+			return nil, clierr.Usage("no reader %d (valid range: 0..%d)", i, len(all)-1)
+		}
+		return nil, clierr.Usage("no reader matches %q", selector)
 	}
 	return rs, nil
 }
