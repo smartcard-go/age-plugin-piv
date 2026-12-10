@@ -43,27 +43,43 @@ func Keys(ctx context.Context, reader string) ([]Key, error) {
 	}
 	var keys []Key
 	for _, r := range rs {
-		keys = append(keys, keysIn(ctx, r)...)
+		found, err := keysIn(ctx, r)
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, found...)
 	}
 	return keys, nil
 }
 
-func keysIn(ctx context.Context, r pcsc.Reader) []Key {
+func keysIn(ctx context.Context, r pcsc.Reader) ([]Key, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	s, err := open(ctx, r)
 	if err != nil {
-		return nil
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, nil
 	}
 	defer s.close()
-	keys, _ := s.do(ctx, func(card *piv.Card) ([]Key, error) {
+	keys, err := s.do(ctx, func(card *piv.Card) ([]Key, error) {
 		var keys []Key
 		for slot := range piv.KeyEstablishmentSlots() {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if pub, cert, err := certified(ctx, card, slot); err == nil {
 				keys = append(keys, Key{Reader: r, Slot: slot, Public: pub, Certificate: cert})
 			}
 		}
 		return keys, nil
 	})
-	return keys
+	if err != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return keys, nil
 }
 
 // PIN is the PIN ref of the card in reader, asked for when the card wants it.
@@ -93,8 +109,17 @@ func Agree(ctx context.Context, slot piv.Slot, public, peer *ecdh.PublicKey, pin
 var errPIN = errors.New("the card wants the PIN")
 
 func agreeIn(ctx context.Context, r pcsc.Reader, slot piv.Slot, public, peer *ecdh.PublicKey, pin PIN) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	s, err := open(ctx, r)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if errors.Is(err, pcsc.ErrNoService) {
+			return nil, err
+		}
 		return nil, ErrNotFound
 	}
 	defer s.close()
@@ -148,6 +173,9 @@ func (s session) do[T any](ctx context.Context, work func(*piv.Card) (T, error),
 		card, err := piv.Select(ctx, tx)
 		if err != nil {
 			var zero T
+			if ctx.Err() != nil {
+				return zero, err
+			}
 			return zero, fmt.Errorf("%w: %s has no PIV application: %w", ErrNotFound, s.conn.Reader(), err)
 		}
 		return work(card)

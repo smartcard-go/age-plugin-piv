@@ -37,7 +37,7 @@ func listCommand() *cli.Command {
 				if err != nil {
 					return err
 				}
-				_, _ = fmt.Fprintf(w, "%02X\t%s\t%s\t%s\n", byte(k.Slot), id.Recipient(), k.Certificate.Subject, k.Reader)
+				_, _ = fmt.Fprintf(w, "%02X\t%s\t%s\t%s\n", byte(k.Slot), id.Recipient(), sanitizeLine(k.Certificate.Subject.String()), sanitizeLine(string(k.Reader)))
 			}
 			return w.Flush()
 		},
@@ -73,10 +73,19 @@ func identityCommand() *cli.Command {
 				return err
 			}
 			_, err = fmt.Fprintf(cmd.Root().Writer, "# created: %s\n# slot: %v\n# subject: %s\n# recipient: %s\n%s\n",
-				time.Now().Format(time.RFC3339), k.Slot, k.Certificate.Subject, id.Recipient(), id)
+				time.Now().Format(time.RFC3339), k.Slot, sanitizeLine(k.Certificate.Subject.String()), id.Recipient(), id)
 			return err
 		},
 	}
+}
+
+func sanitizeLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)
 }
 
 func slotFlag() cli.Flag {
