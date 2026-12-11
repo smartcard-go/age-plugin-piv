@@ -16,16 +16,8 @@ import (
 	"github.com/smartcard-go/age-plugin-piv/internal/identity"
 )
 
-type keyJSON struct {
-	Slot      string `json:"slot"`
-	Recipient string `json:"recipient"`
-	Subject   string `json:"subject"`
-	Reader    string `json:"reader"`
-}
-
 func (a *App) listCmd() *cobra.Command {
-	var asJSON bool
-	cmd := &cobra.Command{
+	return &cobra.Command{
 		Use:   "list",
 		Short: "list the keys age can use on the cards in the readers, and their recipients",
 		Long: "A key age can use is a P-256 key that establishes keys, in slot 9D or a retired key " +
@@ -42,32 +34,23 @@ func (a *App) listCmd() *cobra.Command {
 					clierr.ErrNoCard,
 				)
 			}
-			rows := make([]keyJSON, 0, len(keys))
+			s := sheet.New(a.Out)
+			s.Header("slot", "recipient", "subject", "reader")
 			for _, k := range keys {
 				id, err := identity.New(k.Slot, k.Public)
 				if err != nil {
 					return err
 				}
-				rows = append(rows, keyJSON{
-					Slot:      fmt.Sprintf("%02X", byte(k.Slot)),
-					Recipient: id.Recipient().String(),
-					Subject:   sanitizeLine(k.Certificate.Subject.String()),
-					Reader:    sanitizeLine(string(k.Reader)),
-				})
-			}
-			if asJSON {
-				return writeJSON(a.Out, rows)
-			}
-			s := sheet.New(a.Out)
-			s.Header("slot", "recipient", "subject", "reader")
-			for _, r := range rows {
-				s.Row(r.Slot, r.Recipient, r.Subject, r.Reader)
+				s.Row(
+					fmt.Sprintf("%02X", byte(k.Slot)),
+					id.Recipient().String(),
+					sanitizeLine(k.Certificate.Subject.String()),
+					sanitizeLine(string(k.Reader)),
+				)
 			}
 			return s.Flush()
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "write the keys as JSON")
-	return cmd
 }
 
 func (a *App) recipientCmd() *cobra.Command {

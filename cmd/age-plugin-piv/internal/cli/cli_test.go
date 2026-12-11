@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/base64"
-	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -69,17 +68,23 @@ func TestMultiReaderCLI(t *testing.T) {
 	insert(svc, "Yubico YubiKey 00 00", c0)
 	insert(svc, "ACS ACR122U 01 00", c1)
 
-	// list --json lists both keys cleanly.
-	stdout, stderr, code := runCLI(t, "list", "--json")
-	if code != 0 || stderr != "" {
-		t.Fatalf("list --json: code=%d stderr=%q", code, stderr)
+	// list displays both keys cleanly without --json.
+	stdout, stderr, code := runCLI(t, "list")
+	if code != 0 || stderr != "" ||
+		!strings.Contains(stdout, "Yubico YubiKey 00 00") ||
+		!strings.Contains(stdout, "ACS ACR122U 01 00") {
+		t.Fatalf("list: code=%d out=%q stderr=%q", code, stdout, stderr)
 	}
-	var rows []keyJSON
-	if err := json.Unmarshal([]byte(stdout), &rows); err != nil {
-		t.Fatalf("unmarshal list --json: %v\n%s", err, stdout)
+	var recipients []string
+	for _, line := range strings.Split(stdout, "\n") {
+		for _, f := range strings.Fields(line) {
+			if strings.HasPrefix(f, "age1") {
+				recipients = append(recipients, f)
+			}
+		}
 	}
-	if len(rows) != 2 || rows[0].Reader != "Yubico YubiKey 00 00" || rows[1].Reader != "ACS ACR122U 01 00" {
-		t.Fatalf("list --json rows = %+v", rows)
+	if len(recipients) != 2 {
+		t.Fatalf("expected 2 age1 recipients in list output, got %v\n%s", recipients, stdout)
 	}
 
 	// Case-insensitive substring, 0-based index, and exact name.
@@ -89,15 +94,15 @@ func TestMultiReaderCLI(t *testing.T) {
 		"exact":     {"recipient", "--reader", "Yubico YubiKey 00 00"},
 	} {
 		out, errOut, code := runCLI(t, args...)
-		if code != 0 || errOut != "" || strings.TrimSpace(out) != rows[0].Recipient {
-			t.Errorf("%s: code=%d out=%q err=%q want=%q", name, code, out, errOut, rows[0].Recipient)
+		if code != 0 || errOut != "" || strings.TrimSpace(out) != recipients[0] {
+			t.Errorf("%s: code=%d out=%q err=%q want=%q", name, code, out, errOut, recipients[0])
 		}
 	}
 
 	// Index 1 and substring "acs" pick card 1.
 	for _, selector := range []string{"1", "acs"} {
 		out, errOut, code := runCLI(t, "identity", "-r", selector)
-		if code != 0 || errOut != "" || !strings.Contains(out, rows[1].Recipient) {
+		if code != 0 || errOut != "" || !strings.Contains(out, recipients[1]) {
 			t.Errorf("identity -r %q: code=%d out=%q err=%q", selector, code, out, errOut)
 		}
 	}
@@ -303,10 +308,6 @@ func TestReadersCommand(t *testing.T) {
 	if code != 0 || errOut != "" || strings.TrimSpace(out) != "no readers attached" {
 		t.Fatalf("readers (empty): code=%d out=%q err=%q", code, out, errOut)
 	}
-	out, errOut, code = runCLI(t, "readers", "--json")
-	if code != 0 || errOut != "" || strings.TrimSpace(out) != "[]" {
-		t.Fatalf("readers --json (empty): code=%d out=%q err=%q", code, out, errOut)
-	}
 
 	// Multiple readers attached.
 	svc.AddReader("Reader Alpha", nil)
@@ -317,55 +318,43 @@ func TestReadersCommand(t *testing.T) {
 		!strings.Contains(out, "Reader Alpha") || !strings.Contains(out, "Reader Beta") {
 		t.Fatalf("readers table: code=%d out=%q err=%q", code, out, errOut)
 	}
-
-	out, errOut, code = runCLI(t, "readers", "--json")
-	if code != 0 || errOut != "" {
-		t.Fatalf("readers --json: code=%d err=%q", code, errOut)
-	}
-	var got []readerJSON
-	if err := json.Unmarshal([]byte(out), &got); err != nil {
-		t.Fatalf("unmarshal readers --json: %v\n%s", err, out)
-	}
-	if len(got) != 2 || got[0] != (readerJSON{Index: 0, Reader: "Reader Alpha"}) || got[1] != (readerJSON{Index: 1, Reader: "Reader Beta"}) {
-		t.Fatalf("readers --json = %+v", got)
-	}
 }
 
 func TestConfigPrecedenceAndShow(t *testing.T) {
 	isolateEnv(t)
 
-	decodeCfg := func(t *testing.T, raw string) resolvedConfigJSON {
+	parseConfigSheet := func(t *testing.T, raw string) map[string]string {
 		t.Helper()
-		var c resolvedConfigJSON
-		if err := json.Unmarshal([]byte(raw), &c); err != nil {
-			t.Fatalf("unmarshal config show: %v\n%s", err, raw)
+		m := make(map[string]string)
+		for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+			for _, label := range []string{"Config file", "Reader", "Slot"} {
+				if strings.HasPrefix(line, label) {
+					m[label] = strings.TrimSpace(strings.TrimPrefix(line, label))
+				}
+			}
 		}
-		return c
+		return m
 	}
 
 	// 1. Defaults when no config file or env vars exist.
 	out, errOut, code := runCLI(t, "config", "show")
-	if code != 0 || errOut != "" || !strings.Contains(out, "(none)") || !strings.Contains(out, "9d") {
+	if code != 0 || errOut != "" {
 		t.Fatalf("config show (defaults): code=%d out=%q err=%q", code, out, errOut)
 	}
-	out, errOut, code = runCLI(t, "config", "show", "--json")
-	if code != 0 || errOut != "" {
-		t.Fatalf("config show --json: code=%d err=%q", code, errOut)
-	}
-	cfg := decodeCfg(t, out)
-	if cfg.ConfigFile != "" || cfg.Reader != "" || cfg.Slot != "9d" {
-		t.Fatalf("defaults config = %+v", cfg)
+	cfg := parseConfigSheet(t, out)
+	if cfg["Config file"] != "(none)" || cfg["Reader"] != "" || cfg["Slot"] != "9d" {
+		t.Fatalf("defaults config = %+v\n%s", cfg, out)
 	}
 
 	// 2. PIV_READER fallback when reader is otherwise unset.
 	t.Setenv("PIV_READER", "Fallback PIV Reader")
-	out, _, code = runCLI(t, "config", "show", "--json")
+	out, _, code = runCLI(t, "config", "show")
 	if code != 0 {
 		t.Fatalf("config show (PIV_READER): code=%d", code)
 	}
-	cfg = decodeCfg(t, out)
-	if cfg.Reader != "Fallback PIV Reader" {
-		t.Fatalf("PIV_READER fallback got %q, want %q", cfg.Reader, "Fallback PIV Reader")
+	cfg = parseConfigSheet(t, out)
+	if cfg["Reader"] != "Fallback PIV Reader" {
+		t.Fatalf("PIV_READER fallback got %q, want %q", cfg["Reader"], "Fallback PIV Reader")
 	}
 
 	// 3. Auto-discovered config file under $XDG_CONFIG_HOME/age-plugin-piv/config.yaml.
@@ -377,13 +366,13 @@ func TestConfigPrecedenceAndShow(t *testing.T) {
 	if err := os.WriteFile(autoFile, []byte("reader: Config Reader\nslot: \"85\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, _, code = runCLI(t, "config", "show", "--json")
+	out, _, code = runCLI(t, "config", "show")
 	if code != 0 {
 		t.Fatalf("config show (auto file): code=%d", code)
 	}
-	cfg = decodeCfg(t, out)
-	if cfg.ConfigFile != autoFile || cfg.Reader != "Config Reader" || cfg.Slot != "85" {
-		t.Fatalf("auto config = %+v", cfg)
+	cfg = parseConfigSheet(t, out)
+	if cfg["Config file"] != autoFile || cfg["Reader"] != "Config Reader" || cfg["Slot"] != "85" {
+		t.Fatalf("auto config = %+v\n%s", cfg, out)
 	}
 
 	// 4. Custom --config file overrides auto-discovered config.
@@ -391,45 +380,45 @@ func TestConfigPrecedenceAndShow(t *testing.T) {
 	if err := os.WriteFile(customFile, []byte("reader: Custom Reader\nslot: \"82\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, _, code = runCLI(t, "--config", customFile, "config", "show", "--json")
+	out, _, code = runCLI(t, "--config", customFile, "config", "show")
 	if code != 0 {
 		t.Fatalf("config show (--config): code=%d", code)
 	}
-	cfg = decodeCfg(t, out)
-	if cfg.ConfigFile != customFile || cfg.Reader != "Custom Reader" || cfg.Slot != "82" {
-		t.Fatalf("custom config = %+v", cfg)
+	cfg = parseConfigSheet(t, out)
+	if cfg["Config file"] != customFile || cfg["Reader"] != "Custom Reader" || cfg["Slot"] != "82" {
+		t.Fatalf("custom config = %+v\n%s", cfg, out)
 	}
 
 	// 5. AGE_PLUGIN_PIV_* env vars beat config file.
 	t.Setenv("AGE_PLUGIN_PIV_READER", "Env Reader")
 	t.Setenv("AGE_PLUGIN_PIV_SLOT", "83")
-	out, _, code = runCLI(t, "--config", customFile, "config", "show", "--json")
+	out, _, code = runCLI(t, "--config", customFile, "config", "show")
 	if code != 0 {
 		t.Fatalf("config show (env): code=%d", code)
 	}
-	cfg = decodeCfg(t, out)
-	if cfg.Reader != "Env Reader" || cfg.Slot != "83" {
-		t.Fatalf("env override config = %+v", cfg)
+	cfg = parseConfigSheet(t, out)
+	if cfg["Reader"] != "Env Reader" || cfg["Slot"] != "83" {
+		t.Fatalf("env override config = %+v\n%s", cfg, out)
 	}
 
 	// 6. Explicit CLI flag beats env vars.
-	out, _, code = runCLI(t, "--config", customFile, "-r", "Flag Reader", "config", "show", "--json")
+	out, _, code = runCLI(t, "--config", customFile, "-r", "Flag Reader", "config", "show")
 	if code != 0 {
 		t.Fatalf("config show (flag): code=%d", code)
 	}
-	cfg = decodeCfg(t, out)
-	if cfg.Reader != "Flag Reader" {
-		t.Fatalf("flag override reader = %q, want Flag Reader", cfg.Reader)
+	cfg = parseConfigSheet(t, out)
+	if cfg["Reader"] != "Flag Reader" {
+		t.Fatalf("flag override reader = %q, want Flag Reader", cfg["Reader"])
 	}
 
 	// 7. Explicit --reader "" clears env/config/PIV_READER.
-	out, _, code = runCLI(t, "--config", customFile, "--reader", "", "config", "show", "--json")
+	out, _, code = runCLI(t, "--config", customFile, "--reader", "", "config", "show")
 	if code != 0 {
 		t.Fatalf("config show (--reader ''): code=%d", code)
 	}
-	cfg = decodeCfg(t, out)
-	if cfg.Reader != "" {
-		t.Fatalf("explicit empty reader = %q, want empty", cfg.Reader)
+	cfg = parseConfigSheet(t, out)
+	if cfg["Reader"] != "" {
+		t.Fatalf("explicit empty reader = %q, want empty", cfg["Reader"])
 	}
 
 	// 8. Verify slot precedence in recipient command (CLI -s > AGE_PLUGIN_PIV_SLOT > config).

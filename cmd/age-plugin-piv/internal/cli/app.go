@@ -4,7 +4,6 @@ package cli
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -128,12 +127,6 @@ func (a *App) NewRootCmd() *cobra.Command {
 	cobrax.AttachExamples(root, examples)
 	cobrax.ApplyNoFileCompletions(root)
 	return root
-}
-
-func writeJSON(w io.Writer, v any) error {
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(v)
 }
 
 // version is the module's version, as go install or the release built it.

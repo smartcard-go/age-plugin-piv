@@ -11,11 +11,11 @@ import (
 
 var examples = map[string]string{
 	"":            "age-plugin-piv list\nage-plugin-piv recipient -o recipient.txt\nage-plugin-piv identity -o identity.txt",
-	"list":        "age-plugin-piv list\nage-plugin-piv list --reader 0\nage-plugin-piv list --json",
+	"list":        "age-plugin-piv list\nage-plugin-piv list --reader 0",
 	"recipient":   "age-plugin-piv recipient\nage-plugin-piv recipient --slot 9d --out recipient.txt\nage-plugin-piv recipient --reader yubikey --slot retired-1",
 	"identity":    "age-plugin-piv identity\nage-plugin-piv identity --slot 9d --out identity.txt\nage-plugin-piv identity --reader 0 --slot 82",
-	"readers":     "age-plugin-piv readers\nage-plugin-piv readers --json",
-	"config show": "age-plugin-piv config show\nage-plugin-piv config show --json",
+	"readers":     "age-plugin-piv readers",
+	"config show": "age-plugin-piv config show",
 }
 
 func readerNames() ([]string, error) {

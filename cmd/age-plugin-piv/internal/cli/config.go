@@ -8,12 +8,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-type resolvedConfigJSON struct {
-	ConfigFile string `json:"config_file,omitempty"`
-	Reader     string `json:"reader,omitempty"`
-	Slot       string `json:"slot"`
-}
-
 func (a *App) loadConfig(cmd *cobra.Command) error {
 	cfgFile := a.configFile
 	if cfgFile == "" && !cmd.Flags().Changed("config") {
@@ -43,34 +37,23 @@ func (a *App) configCmd() *cobra.Command {
 		Use:   "config",
 		Short: "inspect resolved CLI configuration (flags, environment, and config file)",
 	}
-	var asJSON bool
-	show := &cobra.Command{
+	cmd.AddCommand(&cobra.Command{
 		Use:   "show",
 		Short: "show active config file and resolved non-secret settings",
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
-			out := resolvedConfigJSON{
-				ConfigFile: a.configUsed,
-				Reader:     a.reader,
-				Slot:       a.slot,
-			}
-			if asJSON {
-				return writeJSON(a.Out, &out)
-			}
 			s := sheet.New(a.Out)
-			cfgFile := out.ConfigFile
+			cfgFile := a.configUsed
 			if cfgFile == "" {
 				cfgFile = "(none)"
 			}
 			s.Row("Config file", cfgFile)
-			if out.Reader != "" {
-				s.Row("Reader", out.Reader)
+			if a.reader != "" {
+				s.Row("Reader", a.reader)
 			}
-			s.Row("Slot", out.Slot)
+			s.Row("Slot", a.slot)
 			return s.Flush()
 		},
-	}
-	show.Flags().BoolVar(&asJSON, "json", false, "write resolved configuration as JSON")
-	cmd.AddCommand(show)
+	})
 	return cmd
 }
