@@ -88,6 +88,9 @@ func (id *Identity) Recipient() *tag.Recipient { return id.recipient }
 
 // AppendBinary appends the identity's data: what AGE-PLUGIN-PIV-1… encodes.
 func (id *Identity) AppendBinary(b []byte) ([]byte, error) {
+	if id == nil || id.public == nil {
+		return nil, errors.New("an identity with no public key")
+	}
 	return append(append(b, version, byte(id.slot)), id.public.Bytes()...), nil
 }
 
@@ -110,7 +113,10 @@ func (id *Identity) UnmarshalBinary(data []byte) error {
 
 // String is the identity as age reads it: AGE-PLUGIN-PIV-1….
 func (id *Identity) String() string {
-	data, _ := id.AppendBinary(nil)
+	data, err := id.AppendBinary(nil)
+	if err != nil {
+		return ""
+	}
 	return plugin.EncodeIdentity(Name, data)
 }
 
