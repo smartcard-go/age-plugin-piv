@@ -8,9 +8,11 @@ through the PC/SC service.
 ## Use
 
 ```
+age-plugin-piv readers                       # attached smartcard readers and their indices
 age-plugin-piv list                          # the keys age can use, on the cards in the readers
-age-plugin-piv recipient > recipient.txt     # age1tag1…, of the key in 9D; --slot, --reader
-age-plugin-piv identity > identity.txt       # AGE-PLUGIN-PIV-1…, the same key's
+age-plugin-piv recipient -o recipient.txt    # age1tag1…, of the key in 9D; -s/--slot, -r/--reader
+age-plugin-piv identity -o identity.txt      # AGE-PLUGIN-PIV-1…, the same key's
+age-plugin-piv config show                   # active config file and resolved non-secret settings
 age -R recipient.txt -o secret.age secret    # no plugin, no card
 age -d -i identity.txt secret.age            # on the card, with its PIN
 age -e -i identity.txt -o secret.age secret  # to yourself, through the plugin
@@ -32,6 +34,13 @@ age -e -i identity.txt -o secret.age secret  # to yourself, through the plugin
 - **Identities.** An identity names a key, by its slot and its public key,
   not a card: any card in any reader that holds the key decrypts with it.
   It is no secret, as the key never leaves the card.
+- **Readers & configuration.** Pass `-r`/`--reader` (exact name,
+  case-insensitive substring, or 0-based index from `age-plugin-piv readers`),
+  set `AGE_PLUGIN_PIV_READER` (or `PIV_READER`), or store non-secret defaults
+  (`reader`, `slot`) in `~/.config/age-plugin-piv/config.yaml` (or `--config`).
+  When a reader is configured, plugin decryption only touches matching readers.
+  Secret keys such as `pin` or `puk` are refused in config files. Shell
+  completions are available via `age-plugin-piv completion [bash|zsh|fish|powershell]`.
 - **The PIN.** The card is asked first without one; where it wants one,
   age asks for it, and the card is reset after, so that the PIN is not left
   verified. Where no card holds the key, age asks for it to be inserted, or

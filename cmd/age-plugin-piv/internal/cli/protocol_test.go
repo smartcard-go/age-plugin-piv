@@ -1,6 +1,7 @@
-package main
+package cli
 
 import (
+	"context"
 	"crypto/ecdh"
 	"crypto/rand"
 	"io"
@@ -18,13 +19,11 @@ import (
 // The test binary is the plugin too, when age runs it as one: see onPath.
 func TestMain(m *testing.M) {
 	if os.Getenv("AGE_PLUGIN_PIV_TEST") == "plugin" {
-		os.Exit(run(os.Args, os.Stdin, os.Stdout, os.Stderr))
+		os.Exit(Execute(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	os.Exit(m.Run())
 }
 
-// onPath puts the test binary on the PATH as age-plugin-piv, where age's
-// client finds and runs it, as age does the plugin.
 func onPath(t *testing.T) {
 	t.Helper()
 	self, err := os.Executable()
@@ -68,9 +67,6 @@ func softIdentity(t *testing.T) (*identity.Identity, *ecdh.PrivateKey) {
 	return id, key
 }
 
-// age speaks the plugin protocol with the plugin: age -e -i encrypts to an
-// identity's key, through recipient-v1, and age -d -i passes over what is
-// another key's, through identity-v1, without a card.
 func TestProtocol(t *testing.T) {
 	onPath(t)
 	ui := &plugin.ClientUI{
