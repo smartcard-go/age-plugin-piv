@@ -40,7 +40,7 @@ type App struct {
 // Execute runs the age-plugin-piv CLI and returns the process exit code.
 func Execute(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	app := &App{In: stdin, Out: stdout, Err: stderr}
-	root := app.NewRootCmd()
+	root := app.NewRootCmd() //nolint:contextcheck // Cobra binds ctx via ExecuteContext
 
 	err := cobrax.Execute(ctx, root, args, app.Err)
 	if err == nil {

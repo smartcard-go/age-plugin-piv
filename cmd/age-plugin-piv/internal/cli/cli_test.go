@@ -76,8 +76,8 @@ func TestMultiReaderCLI(t *testing.T) {
 		t.Fatalf("list: code=%d out=%q stderr=%q", code, stdout, stderr)
 	}
 	var recipients []string
-	for _, line := range strings.Split(stdout, "\n") {
-		for _, f := range strings.Fields(line) {
+	for line := range strings.SplitSeq(stdout, "\n") {
+		for f := range strings.FieldsSeq(line) {
 			if strings.HasPrefix(f, "age1") {
 				recipients = append(recipients, f)
 			}
@@ -326,10 +326,10 @@ func TestConfigPrecedenceAndShow(t *testing.T) {
 	parseConfigSheet := func(t *testing.T, raw string) map[string]string {
 		t.Helper()
 		m := make(map[string]string)
-		for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+		for line := range strings.SplitSeq(strings.TrimSpace(raw), "\n") {
 			for _, label := range []string{"Config file", "Reader", "Slot"} {
-				if strings.HasPrefix(line, label) {
-					m[label] = strings.TrimSpace(strings.TrimPrefix(line, label))
+				if rest, ok := strings.CutPrefix(line, label); ok {
+					m[label] = strings.TrimSpace(rest)
 				}
 			}
 		}
@@ -539,7 +539,7 @@ func TestExitCodes(t *testing.T) {
 	var outBuf, errBuf bytes.Buffer
 	code := Execute(t.Context(), []string{"--age-plugin=identity-v1"}, strings.NewReader("-> not-valid-stanza\n"), &outBuf, &errBuf)
 	if code == 0 {
-		t.Fatalf("malformed plugin stdin exited 0")
+		t.Fatal("malformed plugin stdin exited 0")
 	}
 	if strings.Contains(errBuf.String(), "age-plugin-piv:") {
 		t.Errorf("ExitStatusError should be silent on stderr, got %q", errBuf.String())

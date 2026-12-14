@@ -21,7 +21,7 @@ func TestMain(m *testing.M) {
 	if os.Getenv("AGE_PLUGIN_PIV_TEST") == "plugin" {
 		os.Exit(Execute(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
-	os.Exit(m.Run())
+	m.Run()
 }
 
 func onPath(t *testing.T) {
