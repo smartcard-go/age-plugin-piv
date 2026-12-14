@@ -4,9 +4,9 @@ go 1.27
 
 require (
 	filippo.io/age v1.4.0
-	github.com/smartcard-go/clikit v0.0.0-20261211094228-284ea82229ea
+	github.com/smartcard-go/clikit v0.0.0-20261214154211-0b149572171c
 	github.com/smartcard-go/pcsc v0.0.3-0.20261210092439-16830a802d00
-	github.com/smartcard-go/piv v0.0.7-0.20261210151125-c6044ce14066
+	github.com/smartcard-go/piv v0.0.7-0.20261214170544-21d5dfb2e611
 	github.com/spf13/cobra v1.10.2
 )
 
